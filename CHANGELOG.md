@@ -1,5 +1,11 @@
 # panel
 
+## 0.17.0
+
+### Minor Changes
+
+- Added Duotecno touchscreen reconstruction, mood explanations (including dual OFF/ON states), and portrait mood pages on the controls print layout
+
 ## 0.16.0
 
 ### Minor Changes

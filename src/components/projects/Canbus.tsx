@@ -200,8 +200,59 @@ export default function Canbus({ basePath, client, version }: Props) {
 	} | null>(null);
 
 	const [zoom, setZoom] = useState(1);
+	const [showDeviceBreakdown, setShowDeviceBreakdown] = useState(false);
 
 	const unplacedModules = viewMode === 'sim' ? [] : foundModules.filter((node) => !containsPhysicalAddress(topology.flat(), node.physicalAddress));
+
+	const deviceStats = useMemo(() => {
+		const placed: TopologyModule[] = [];
+		function collect(tree: TopologyModule[]) {
+			for (const entry of tree) {
+				placed.push(entry);
+				for (const children of Object.values(entry.nodes ?? {})) {
+					if (children) collect(children);
+				}
+			}
+		}
+		topology.forEach((line) => collect(line));
+
+		const devices = placed.filter((entry) => entry.moduleId !== 'DT-120OHM');
+		const categoryCounts: Record<string, number> = {};
+		const modelCounts = new Map<string, { id: string; name: string; category: string; count: number }>();
+
+		for (const entry of devices) {
+			const def = availableModules.find((m) => m.id === entry.moduleId);
+			const category = def?.category || 'Other';
+			categoryCounts[category] = (categoryCounts[category] || 0) + 1;
+
+			const existing = modelCounts.get(entry.moduleId);
+			if (existing) {
+				existing.count += 1;
+			} else {
+				modelCounts.set(entry.moduleId, {
+					id: entry.moduleId,
+					name: def?.name || entry.moduleId,
+					category,
+					count: 1,
+				});
+			}
+		}
+
+		const categoryOrder = ['Smartbox', 'Powersupply', 'Module', 'Screen', 'Button', 'Connector', 'Other'];
+		const sortedCategories = Object.entries(categoryCounts).sort((a, b) => {
+			const idxA = categoryOrder.indexOf(a[0]);
+			const idxB = categoryOrder.indexOf(b[0]);
+			return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+		});
+
+		const sortedModels = Array.from(modelCounts.values()).sort((a, b) => b.count - a.count || a.id.localeCompare(b.id));
+
+		return {
+			totalDevices: devices.length,
+			categories: sortedCategories,
+			models: sortedModels,
+		};
+	}, [topology, availableModules]);
 
 	const detectableModules = availableModules.filter((m) => m.detectable);
 
@@ -861,7 +912,7 @@ export default function Canbus({ basePath, client, version }: Props) {
 				className={`relative overflow-hidden flex flex-col justify-between transition-all duration-300 ${editing ? 'min-h-[500px]' : 'min-h-[360px]'} ${isMatch ? 'ring-4 ring-[var(--accent)] shadow-xl scale-105 z-50' : ''}`}
 			>
 				<div className="flex flex-col gap-4">
-					<div className="rounded-lg p-1 flex items-center justify-center h-[160px] shrink-0">
+					<div data-module-id={module.id} className="rounded-lg p-1 flex items-center justify-center h-[160px] shrink-0">
 						<ReactSVG src={`/modules/${module.id}/drawing.svg`} className="w-full h-full [&>svg]:w-full [&>svg]:h-full" />
 					</div>
 
@@ -1069,6 +1120,79 @@ export default function Canbus({ basePath, client, version }: Props) {
 
 	return (
 		<div className="flex flex-col flex-1 w-full">
+			{/* Device Count Summary Bar */}
+			<div className="flex flex-col gap-2 mb-4 print:hidden">
+				<div className="flex flex-wrap items-center gap-2 text-xs">
+					<button
+						type="button"
+						onClick={() => setShowDeviceBreakdown((v) => !v)}
+						className="inline-flex items-center gap-2 rounded-full px-3 py-1.5 font-medium bg-[var(--foreground)] border border-[var(--border)]/15 text-[var(--text)] hover:border-[var(--accent)]/40 transition-colors cursor-pointer"
+						title="Click to toggle module breakdown"
+					>
+						<CircuitBoard size={14} className="text-[var(--accent)]" />
+						<span>
+							<strong>{deviceStats.totalDevices}</strong> {deviceStats.totalDevices === 1 ? 'Device' : 'Devices'}
+						</span>
+						{deviceStats.models.length > 0 && <ChevronDown size={13} className={`text-[var(--text-muted)] transition-transform ${showDeviceBreakdown ? 'rotate-180' : ''}`} />}
+					</button>
+
+					{viewMode === 'setup' && foundModules.length > 0 && (
+						<span className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium bg-[var(--foreground)] border border-[var(--border)]/15 text-[var(--text-muted)]">
+							<span>Detected Nodes:</span>
+							<strong className="text-[var(--text)]">{foundModules.length}</strong>
+							{unplacedModules.length > 0 && <span className="ml-1 px-1.5 py-0.2 rounded-full bg-amber-500/15 text-amber-500 font-semibold">{unplacedModules.length} unplaced</span>}
+						</span>
+					)}
+
+					{deviceStats.categories.map(([category, count]) => (
+						<span
+							key={category}
+							className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-medium bg-[var(--foreground)]/60 border border-[var(--border)]/10 text-[var(--text-muted)]"
+						>
+							<span>{category === 'Powersupply' ? 'Power Supplies' : `${category}${count === 1 ? '' : 's'}`}:</span>
+							<strong className="text-[var(--text)] font-mono">{count}</strong>
+						</span>
+					))}
+				</div>
+
+				<AnimatePresence>
+					{showDeviceBreakdown && deviceStats.models.length > 0 && (
+						<motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} className="overflow-hidden">
+							<div className="flex flex-wrap items-center gap-1.5 pt-1">
+								{deviceStats.models.map((model) => {
+									const isSelected = search.toLowerCase() === model.id.toLowerCase();
+									return (
+										<button
+											key={model.id}
+											type="button"
+											onClick={() => setSearch(isSelected ? '' : model.id)}
+											title={`${model.name} — Click to highlight in topology`}
+											className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium border transition-colors cursor-pointer ${
+												isSelected
+													? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+													: 'bg-[var(--foreground)] border-[var(--border)]/15 text-[var(--text-muted)] hover:text-[var(--text)] hover:border-[var(--accent)]/40'
+											}`}
+										>
+											<span className="font-mono font-semibold text-[var(--text)]" style={isSelected ? { color: 'white' } : undefined}>
+												{model.id}
+											</span>
+											<span className="opacity-75 truncate max-w-[180px]">{model.name}</span>
+											<span
+												className={`px-1.5 py-0.2 rounded font-mono text-[11px] font-bold ${
+													isSelected ? 'bg-white/20 text-white' : 'bg-[var(--background)] text-[var(--accent)]'
+												}`}
+											>
+												×{model.count}
+											</span>
+										</button>
+									);
+								})}
+							</div>
+						</motion.div>
+					)}
+				</AnimatePresence>
+			</div>
+
 			<div id="canbus-topology-container" className="w-full overflow-x-auto pb-64 flex-1 flex flex-col gap-12">
 				{topology.length === 0 && editing && (
 					<div className="p-8">
@@ -1220,6 +1344,223 @@ export default function Canbus({ basePath, client, version }: Props) {
 											const tiler = document.createElement('div');
 											tiler.id = 'print-tiler';
 											tiler.style.cssText = 'position: absolute; top: 0; left: 0; z-index: -100; opacity: 0; pointer-events: none;';
+
+											// First page: Device Count & Type Summary
+											{
+												const summarySvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+												summarySvg.setAttribute('width', `${pageW}`);
+												summarySvg.setAttribute('height', `${pageH}`);
+												summarySvg.style.cssText = `
+													width: ${pageW}px;
+													height: ${pageH}px;
+													page-break-after: always;
+													break-after: page;
+													display: block;
+													overflow: hidden;
+												`;
+
+												const summaryFo = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
+												summaryFo.setAttribute('width', `${pageW}`);
+												summaryFo.setAttribute('height', `${pageH}`);
+												summaryFo.setAttribute('x', '0');
+												summaryFo.setAttribute('y', '0');
+
+												const summaryPage = document.createElement('div');
+												summaryPage.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml');
+												summaryPage.style.cssText = `
+													width: ${pageW}px;
+													height: ${pageH}px;
+													padding: 36px 44px;
+													box-sizing: border-box;
+													background: #ffffff;
+													color: #0f172a;
+													font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+													display: flex;
+													flex-direction: column;
+													gap: 24px;
+												`;
+
+												// Header
+												const header = document.createElement('div');
+												header.style.cssText = `
+													display: flex;
+													align-items: flex-end;
+													justify-content: space-between;
+													padding-bottom: 18px;
+													border-bottom: 2px solid #e2e8f0;
+												`;
+												const titleWrap = document.createElement('div');
+												const titleEl = document.createElement('h1');
+												titleEl.style.cssText = 'margin: 0; font-size: 28px; font-weight: 800; color: #0f172a; letter-spacing: -0.02em;';
+												titleEl.textContent = `${client} — CAN-bus Device Overview`;
+												const subEl = document.createElement('p');
+												subEl.style.cssText = 'margin: 6px 0 0 0; font-size: 13px; color: #64748b; font-weight: 500;';
+												subEl.textContent = `Mode: ${viewMode === 'setup' ? 'Setup' : 'Simulation'}${version ? ` • Version: ${version}` : ''} • Printed: ${new Date().toLocaleDateString('nl-BE')}`;
+												titleWrap.appendChild(titleEl);
+												titleWrap.appendChild(subEl);
+
+												const totalBadge = document.createElement('div');
+												totalBadge.style.cssText = `
+													display: flex;
+													align-items: baseline;
+													gap: 8px;
+													background: #f8fafc;
+													border: 1.5px solid #cbd5e1;
+													border-radius: 14px;
+													padding: 10px 20px;
+												`;
+												totalBadge.innerHTML = `
+													<span style="font-size: 28px; font-weight: 800; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">${deviceStats.totalDevices}</span>
+													<span style="font-size: 14px; font-weight: 600; color: #475569;">Total ${deviceStats.totalDevices === 1 ? 'Device' : 'Devices'}</span>
+												`;
+												header.appendChild(titleWrap);
+												header.appendChild(totalBadge);
+												summaryPage.appendChild(header);
+
+												// Category KPI Row
+												const kpiRow = document.createElement('div');
+												kpiRow.style.cssText = 'display: flex; flex-wrap: wrap; gap: 12px;';
+
+												const addKpiPill = (label: string, val: string | number, highlight = false) => {
+													const pill = document.createElement('div');
+													pill.style.cssText = `
+														display: flex;
+														align-items: center;
+														gap: 10px;
+														padding: 10px 16px;
+														border-radius: 12px;
+														background: ${highlight ? '#fffbeb' : '#f8fafc'};
+														border: 1px solid ${highlight ? '#fcd34d' : '#e2e8f0'};
+													`;
+													const lbl = document.createElement('span');
+													lbl.style.cssText = `font-size: 13px; font-weight: 600; color: ${highlight ? '#b45309' : '#475569'};`;
+													lbl.textContent = label;
+													const v = document.createElement('span');
+													v.style.cssText = `font-size: 16px; font-weight: 800; color: ${highlight ? '#b45309' : '#0f172a'}; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;`;
+													v.textContent = String(val);
+													pill.appendChild(lbl);
+													pill.appendChild(v);
+													kpiRow.appendChild(pill);
+												};
+
+												if (viewMode === 'setup' && foundModules.length > 0) {
+													addKpiPill('Detected CAN Nodes', foundModules.length);
+													if (unplacedModules.length > 0) {
+														addKpiPill('Unplaced Nodes', unplacedModules.length, true);
+													}
+												}
+
+												for (const [category, count] of deviceStats.categories) {
+													const label = category === 'Powersupply' ? 'Power Supplies' : `${category}${count === 1 ? '' : 's'}`;
+													addKpiPill(label, count);
+												}
+												summaryPage.appendChild(kpiRow);
+
+												// Section title for per-device breakdown
+												const sectionTitle = document.createElement('div');
+												sectionTitle.style.cssText = 'font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; margin-top: 4px;';
+												sectionTitle.textContent = `Devices by Type (${deviceStats.models.length} ${deviceStats.models.length === 1 ? 'model' : 'models'})`;
+												summaryPage.appendChild(sectionTitle);
+
+												// Models Grid
+												const grid = document.createElement('div');
+												const cols = deviceStats.models.length > 18 ? 4 : 3;
+												grid.style.cssText = `
+													display: grid;
+													grid-template-columns: repeat(${cols}, minmax(0, 1fr));
+													gap: 12px;
+													align-content: start;
+												`;
+
+												for (const model of deviceStats.models) {
+													const card = document.createElement('div');
+													card.style.cssText = `
+														display: flex;
+														align-items: center;
+														justify-content: space-between;
+														gap: 12px;
+														padding: 12px 16px;
+														border-radius: 12px;
+														border: 1px solid #cbd5e1;
+														background: #ffffff;
+														box-sizing: border-box;
+													`;
+
+													const leftWrap = document.createElement('div');
+													leftWrap.style.cssText = 'display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1;';
+
+													const iconWrap = document.createElement('div');
+													iconWrap.style.cssText = `
+														width: 48px;
+														height: 48px;
+														flex-shrink: 0;
+														display: flex;
+														align-items: center;
+														justify-content: center;
+														background: #f8fafc;
+														border-radius: 8px;
+														border: 1px solid #e2e8f0;
+														padding: 4px;
+														box-sizing: border-box;
+													`;
+													const sampleSvg = container.querySelector(`[data-module-id="${model.id}"] svg`);
+													if (sampleSvg) {
+														const clonedSvg = sampleSvg.cloneNode(true) as SVGElement;
+														clonedSvg.style.cssText = 'width: 100%; height: 100%; max-width: 40px; max-height: 40px;';
+														iconWrap.appendChild(clonedSvg);
+													}
+													leftWrap.appendChild(iconWrap);
+
+													const textWrap = document.createElement('div');
+													textWrap.style.cssText = 'min-width: 0; flex: 1;';
+
+													const topLine = document.createElement('div');
+													topLine.style.cssText = 'display: flex; align-items: center; gap: 6px;';
+
+													const idSpan = document.createElement('span');
+													idSpan.style.cssText = 'font-size: 14px; font-weight: 800; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;';
+													idSpan.textContent = model.id;
+
+													const catSpan = document.createElement('span');
+													catSpan.style.cssText =
+														'font-size: 10px; font-weight: 600; text-transform: uppercase; color: #64748b; background: #f1f5f9; padding: 2px 6px; border-radius: 4px;';
+													catSpan.textContent = model.category;
+
+													topLine.appendChild(idSpan);
+													topLine.appendChild(catSpan);
+
+													const nameDiv = document.createElement('div');
+													nameDiv.style.cssText = 'font-size: 12px; color: #475569; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;';
+													nameDiv.textContent = model.name;
+
+													textWrap.appendChild(topLine);
+													textWrap.appendChild(nameDiv);
+													leftWrap.appendChild(textWrap);
+
+													const countBadge = document.createElement('div');
+													countBadge.style.cssText = `
+														flex-shrink: 0;
+														padding: 6px 12px;
+														border-radius: 8px;
+														background: #f1f5f9;
+														border: 1px solid #cbd5e1;
+														font-size: 16px;
+														font-weight: 800;
+														color: #0f172a;
+														font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+													`;
+													countBadge.textContent = `×${model.count}`;
+
+													card.appendChild(leftWrap);
+													card.appendChild(countBadge);
+													grid.appendChild(card);
+												}
+
+												summaryPage.appendChild(grid);
+												summaryFo.appendChild(summaryPage);
+												summarySvg.appendChild(summaryFo);
+												tiler.appendChild(summarySvg);
+											}
 
 											for (let i = 0; i < numPages; i++) {
 												const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

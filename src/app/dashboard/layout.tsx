@@ -34,9 +34,10 @@ export default async function DashboardLayout({
 	if (!session && !headerList.get('x-current-path')?.match(new RegExp('\/dashboard\/projects\/\w*'))) return redirect('/auth/login');
 
 	const permissions = session?.user?.permissions ?? [];
+	const hasDashboardAccess = permissions.some((p) => !p.startsWith('client.'));
 
-	// Client users are not allowed in dashboard
-	if (permissions.includes('client.read') || permissions.includes('client.write')) return redirect('/portal');
+	// Client-only users are not allowed in dashboard
+	if ((permissions.includes('client.read') || permissions.includes('client.write')) && !hasDashboardAccess) return redirect('/portal');
 
 	return (
 		<LocalProvider>

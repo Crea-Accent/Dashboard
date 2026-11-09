@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Cable, CircuitBoard, GitCompare, Loader2, Minus, Network, Pencil, Plus, RefreshCw, Search, Sun, Zap } from 'lucide-react';
+import { ArrowRight, Cable, CircuitBoard, GitCompare, Loader2, Minus, Monitor, Network, Pencil, Plus, RefreshCw, Search, Sun, Zap } from 'lucide-react';
 import Modal from '@/components/ui/Modal';
 import Selector from '@/components/ui/Selector';
 import Input from '@/components/ui/Input';
@@ -19,7 +19,7 @@ export type DuotecnoVersionItem = {
 };
 
 type DiffKind = 'added' | 'removed' | 'modified';
-type DiffCategory = 'nodes' | 'units' | 'bindings' | 'triggers' | 'leds' | 'topology';
+type DiffCategory = 'nodes' | 'units' | 'bindings' | 'triggers' | 'leds' | 'screens' | 'topology';
 
 type DiffEntry = {
 	id: string;
@@ -519,7 +519,73 @@ export default function DuotecnoDiffModal({
 			}
 		}
 
-		// 5. Compare Canbus Topology & Manual IPs
+		// 5. Compare Touchscreens (screens)
+		const baseScreens: any[] = Array.isArray(baseData?.screens) ? baseData.screens : [];
+		const targetScreens: any[] = Array.isArray(targetData?.screens) ? targetData.screens : [];
+		const baseScreenMap = new Map(baseScreens.map((s) => [String(s.nodeAddress), s]));
+		const targetScreenMap = new Map(targetScreens.map((s) => [String(s.nodeAddress), s]));
+		const allScreenAddrs = Array.from(new Set([...baseScreenMap.keys(), ...targetScreenMap.keys()])).sort();
+
+		for (const sAddr of allScreenAddrs) {
+			const sA = baseScreenMap.get(sAddr);
+			const sB = targetScreenMap.get(sAddr);
+			if (!sA && sB) {
+				entries.push({
+					id: `scr-add-${sAddr}`,
+					category: 'screens',
+					kind: 'added',
+					title: `Touchscreen: ${sB.name}`,
+					address: sAddr,
+					after: `${(sB.homeMoods || []).length} Home tiles · ${(sB.rooms || []).length} Rooms · IP ${sB.ipAddress || 'N/A'}`,
+				});
+			} else if (sA && !sB) {
+				entries.push({
+					id: `scr-rem-${sAddr}`,
+					category: 'screens',
+					kind: 'removed',
+					title: `Touchscreen: ${sA.name}`,
+					address: sAddr,
+					before: `${(sA.homeMoods || []).length} Home tiles · ${(sA.rooms || []).length} Rooms · IP ${sA.ipAddress || 'N/A'}`,
+				});
+			} else if (sA && sB) {
+				const details: string[] = [];
+				if ((sA.ipAddress || '') !== (sB.ipAddress || '')) {
+					details.push(`IP: ${sA.ipAddress || 'N/A'} → ${sB.ipAddress || 'N/A'}`);
+				}
+				const moodsA = new Map<number, any>((sA.homeMoods || []).map((m: any) => [Number(m.id), m]));
+				const moodsB = new Map<number, any>((sB.homeMoods || []).map((m: any) => [Number(m.id), m]));
+				const allSlots = Array.from(new Set([...moodsA.keys(), ...moodsB.keys()])).sort((x, y) => x - y);
+				for (const slot of allSlots) {
+					const mA = moodsA.get(slot);
+					const mB = moodsB.get(slot);
+					const fmt = (m: any) => {
+						if (!m) return 'Empty';
+						const s = m.unitshort ? `${m.unitshort.name} (${normHex(m.unitshort.nodeaddress)};${normHex(m.unitshort.unitaddress)})` : '';
+						const l = m.unitlong ? ` / Long: ${m.unitlong.name}` : '';
+						const f = m.unitfeedback ? ` [Fdbk: ${m.unitfeedback.name}]` : '';
+						return `${s}${l}${f}` || m.name;
+					};
+					if (fmt(mA) !== fmt(mB)) {
+						details.push(`Home Tile #${slot}: ${fmt(mA)} → ${fmt(mB)}`);
+					}
+				}
+				if ((sA.rooms || []).length !== (sB.rooms || []).length) {
+					details.push(`Rooms count: ${(sA.rooms || []).length} → ${(sB.rooms || []).length}`);
+				}
+				if (details.length > 0) {
+					entries.push({
+						id: `scr-mod-${sAddr}`,
+						category: 'screens',
+						kind: 'modified',
+						title: `Touchscreen: ${sB.name || sA.name}`,
+						address: sAddr,
+						details,
+					});
+				}
+			}
+		}
+
+		// 6. Compare Canbus Topology & Manual IPs
 		const baseTopo = flattenTopologyModules(baseData?.canbusSetup);
 		const targetTopo = flattenTopologyModules(targetData?.canbusSetup);
 		const baseTopoMap = new Map(baseTopo.map((m) => [m.key, m]));
@@ -573,6 +639,7 @@ export default function DuotecnoDiffModal({
 			bindings: 0,
 			triggers: 0,
 			leds: 0,
+			screens: 0,
 			topology: 0,
 		};
 		let added = 0;
@@ -636,6 +703,7 @@ export default function DuotecnoDiffModal({
 								{ id: 'bindings', label: `Bindings (${counts.byCat.bindings})`, icon: <RefreshCw size={14} /> },
 								{ id: 'triggers', label: `HTTP Triggers (${counts.byCat.triggers})`, icon: <Zap size={14} /> },
 								{ id: 'leds', label: `LED-CONFIG (${counts.byCat.leds})`, icon: <Sun size={14} /> },
+								{ id: 'screens', label: `Screens (${counts.byCat.screens})`, icon: <Monitor size={14} /> },
 								{ id: 'topology', label: `Topology (${counts.byCat.topology})`, icon: <Cable size={14} /> },
 							] as const
 						).map((tab) => {

@@ -213,12 +213,14 @@ function readJsonSafe(filePath: string): any {
 	return null;
 }
 
+export type VersionedProjectJsonFile = 'canbus.json' | 'ips.json' | 'mood-descriptions.json';
+
 /**
- * Reads a versioned JSON file (canbus.json or ips.json) for the selected version.
+ * Reads a versioned JSON file (canbus.json, ips.json, or mood-descriptions.json) for the selected version.
  * If the selected version does not yet have its own file, it falls back to the most recent
  * body we already had (checking earlier/newer version folders and the project root file).
  */
-export function readVersionedProjectJson(clientDir: string, versions: ProgrammationVersionFolder[], selectedIndex: number, fileName: 'canbus.json' | 'ips.json'): any {
+export function readVersionedProjectJson(clientDir: string, versions: ProgrammationVersionFolder[], selectedIndex: number, fileName: VersionedProjectJsonFile): any {
 	// 1. Check the exact selected version folder first
 	if (selectedIndex >= 0 && versions[selectedIndex]) {
 		const exactPath = path.join(versions[selectedIndex].folderPath, fileName);
@@ -256,14 +258,7 @@ export function readVersionedProjectJson(clientDir: string, versions: Programmat
  * Preserves the previous version's snapshot before updating the latest version, and syncs
  * the project root file when updating the latest version.
  */
-export function writeVersionedProjectJson(
-	clientDir: string,
-	versions: ProgrammationVersionFolder[],
-	selectedIndex: number,
-	fileName: 'canbus.json' | 'ips.json',
-	data: any,
-	mergeObject = false
-): void {
+export function writeVersionedProjectJson(clientDir: string, versions: ProgrammationVersionFolder[], selectedIndex: number, fileName: VersionedProjectJsonFile, data: any, mergeObject = false): void {
 	const rootFilePath = path.join(clientDir, fileName);
 	const currentMostRecent = readVersionedProjectJson(clientDir, versions, 0, fileName);
 

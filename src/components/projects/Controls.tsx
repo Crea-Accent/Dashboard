@@ -7,6 +7,7 @@ import Button from '../ui/Button';
 import Modal from '../ui/Modal';
 import { linkNodeUnitsWithBindings } from '@/lib/duotecno';
 import { ReactSVG } from 'react-svg';
+import TouchscreenView, { ScreenData } from './TouchscreenView';
 
 type HttpTriggerLink = {
 	gatewayIp: string;
@@ -247,6 +248,9 @@ type CachedControlsData = {
 	ledTemplate: LedTemplateConfig;
 	ledsByNode: Record<string, NodeLedConfig>;
 	projectSetup: any;
+	screens: ScreenData[];
+	moodDescriptions: Record<string, string>;
+	moodConfigsByHex: Record<string, any[]>;
 };
 
 const controlsDataCache = new Map<string, CachedControlsData>();
@@ -262,6 +266,9 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 	const [httpTriggers, setHttpTriggers] = useState<HttpTriggerLink[]>(cached?.httpTriggers ?? []);
 	const [ledTemplate, setLedTemplate] = useState<LedTemplateConfig>(cached?.ledTemplate ?? {});
 	const [ledsByNode, setLedsByNode] = useState<Record<string, NodeLedConfig>>(cached?.ledsByNode ?? {});
+	const [screensData, setScreensData] = useState<ScreenData[]>(cached?.screens ?? []);
+	const [moodDescriptions, setMoodDescriptions] = useState<Record<string, string>>(cached?.moodDescriptions ?? {});
+	const [moodConfigsByHex, setMoodConfigsByHex] = useState<Record<string, any[]>>(cached?.moodConfigsByHex ?? {});
 	const [activeQuadrants, setActiveQuadrants] = useState<Record<string, boolean>>({});
 	const [dimVirtualStates, setDimVirtualStates] = useState<Record<string, boolean>>({});
 	const activeControllersRef = useRef<Record<string, AbortController>>({});
@@ -288,9 +295,10 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 		});
 	}, [printing, onActionsChange]);
 
-	const handlePrint = () => {
+	const handlePrint = async () => {
 		const grid = document.getElementById('controls-grid');
-		if (!grid) return;
+		const screensPrint = document.getElementById('controls-screens-print');
+		if (!grid && !screensPrint) return;
 
 		setPrinting(true);
 
@@ -299,14 +307,23 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 			tiler.id = 'print-tiler';
 			tiler.style.cssText = 'position: absolute; top: 0; left: 0; z-index: -100; opacity: 0; pointer-events: none; width: 100%;';
 
-			const clone = grid.cloneNode(true) as HTMLElement;
-			clone.className = 'grid grid-cols-4 gap-3 w-full items-start';
-			tiler.appendChild(clone);
+			if (screensPrint) {
+				const screensClone = screensPrint.cloneNode(true) as HTMLElement;
+				screensClone.className = 'block w-full space-y-6 mb-6 text-black';
+				tiler.appendChild(screensClone);
+			}
+
+			if (grid) {
+				const clone = grid.cloneNode(true) as HTMLElement;
+				clone.className = 'grid grid-cols-4 gap-3 w-full items-start';
+				tiler.appendChild(clone);
+			}
+
 			document.body.appendChild(tiler);
 
 			const style = document.createElement('style');
 			style.innerHTML = `
-				@page { size: A3 landscape; margin: 8mm; }
+				@page { size: A3 portrait; margin: 8mm; }
 				@media print {
 					body {
 						margin: 0 !important;
@@ -328,6 +345,24 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 				}
 			`;
 			document.head.appendChild(style);
+
+			// Wait for any mood/screen images inside the print clone to finish loading
+			const imgs = Array.from(tiler.querySelectorAll('img'));
+			if (imgs.length > 0) {
+				await Promise.race([
+					Promise.all(
+						imgs.map((img) =>
+							img.complete
+								? Promise.resolve()
+								: new Promise<void>((resolve) => {
+										img.onload = () => resolve();
+										img.onerror = () => resolve();
+									})
+						)
+					),
+					new Promise<void>((resolve) => setTimeout(resolve, 1000)),
+				]);
+			}
 
 			setTimeout(() => {
 				window.print();
@@ -480,6 +515,9 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 					ledTemplate: parsedTemplate,
 					ledsByNode: parsedLedsByNode,
 					projectSetup: canbusSetup,
+					screens: Array.isArray(payload.screens) ? payload.screens : [],
+					moodDescriptions: payload.moodDescriptions ?? {},
+					moodConfigsByHex: payload.moodConfigsByHex ?? {},
 				};
 				controlsDataCache.set(cacheKey, nextData);
 
@@ -490,6 +528,9 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 					setLedTemplate(nextData.ledTemplate);
 					setLedsByNode(nextData.ledsByNode);
 					setProjectSetup(nextData.projectSetup);
+					setScreensData(nextData.screens);
+					setMoodDescriptions(nextData.moodDescriptions);
+					setMoodConfigsByHex(nextData.moodConfigsByHex);
 				}
 			} catch (err) {
 				console.error('Error loading controls data:', err);
@@ -559,12 +600,13 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 		return nodesData
 			.filter((node) => {
 				const units = node.units || [];
+				const hasAllQuadrantNames = ['LB', 'LO', 'RB', 'RO'].every((qName) => units.some((u: any) => (u.name || '').trim().toUpperCase() === qName));
+				if (hasAllQuadrantNames) return true;
+
 				// Exclude DIN modules / Smartboxes / Subboxes that have Relais, Dimmer, Motor, Virtual, or Audio units, or >6 total units
 				const hasDinOrVirtualUnits = units.some((u: any) => ['Relais', 'Dimmer', 'Motor', 'Virtual', 'Audio', 'Audio Matrix', 'TX'].includes(u.unitTypeName));
 				if (hasDinOrVirtualUnits || units.length > 6) return false;
 
-				const hasAllQuadrantNames = ['LB', 'LO', 'RB', 'RO'].every((qName) => units.some((u: any) => (u.name || '').trim().toUpperCase() === qName));
-				if (hasAllQuadrantNames) return true;
 				if (node.nodeTypeName !== 'Std. Node') return false;
 				const controlCount = units.filter((u: any) => u.unitTypeName === 'Control').length;
 				return controlCount === 4;
@@ -854,14 +896,34 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 
 	const toggleDimVirtual = (virtualAddress: string, e?: React.MouseEvent) => {
 		e?.stopPropagation();
+		const norm = normalizeDuotecnoAddr(virtualAddress);
+		if (!norm) return;
 		setDimVirtualStates((prev) => ({
 			...prev,
-			[virtualAddress]: !prev[virtualAddress],
+			[norm]: !prev[norm],
 		}));
-		const matchedTrig = httpTriggers.find((t) => t.fullAddress === virtualAddress);
+		const matchedTrig = httpTriggers.find((t) => t.fullAddress === norm);
 		if (matchedTrig) {
 			fireHttpTrigger(matchedTrig, e);
 		}
+	};
+
+	const triggerAddressFromScreen = (address: string, _label: string, e?: React.MouseEvent) => {
+		const norm = normalizeDuotecnoAddr(address);
+		const matchedTrig = httpTriggers.find((t) => t.fullAddress === norm || t.targetOutputs.has(norm));
+		if (matchedTrig) {
+			fireHttpTrigger(matchedTrig, e);
+			return {
+				triggered: true,
+				message: `http://${matchedTrig.gatewayIp}:${matchedTrig.httpPort}/trigger/${matchedTrig.triggerId}`,
+			};
+		}
+		return { triggered: false };
+	};
+
+	const getBindingsForAddress = (address: string) => {
+		const norm = normalizeDuotecnoAddr(address);
+		return bindingsByInputAddr.get(norm) || [];
 	};
 
 	if (loading) {
@@ -959,6 +1021,28 @@ export default function Controls({ basePath, client, version, onActionsChange }:
 					</div>
 				</div>
 			</div>
+
+			{screensData.length > 0 && (
+				<TouchscreenView
+					client={client}
+					version={version}
+					screens={screensData}
+					dimVirtualStates={dimVirtualStates}
+					onToggleVirtual={toggleDimVirtual}
+					onTriggerAddress={triggerAddressFromScreen}
+					getBindingsForAddress={getBindingsForAddress}
+					moodDescriptions={moodDescriptions}
+					onMoodDescriptionsChange={(updated) => {
+						setMoodDescriptions(updated);
+						const existingCache = controlsDataCache.get(cacheKey);
+						if (existingCache) {
+							controlsDataCache.set(cacheKey, { ...existingCache, moodDescriptions: updated });
+						}
+					}}
+					moodConfigsByHex={moodConfigsByHex}
+					unitByAddress={unitByAddress}
+				/>
+			)}
 
 			{filteredSwitches.length === 0 ? (
 				<Card className="p-12 text-center text-[var(--text-muted)] border-dashed">
