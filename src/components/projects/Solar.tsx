@@ -228,14 +228,7 @@ export default function Solar({ client }: Props) {
 	}
 
 	useEffect(() => {
-		// Only fetch if it looks like a valid station code to save API calls while typing
-		const isValidFormat = stationCode.startsWith('NE=') && /^\d+$/.test(stationCode.slice(3));
-
-		if (stationCode && isValidFormat) {
-			fetchFusionData();
-			const interval = setInterval(fetchFusionData, 300000); // Poll every 5 minutes
-			return () => clearInterval(interval);
-		}
+		// FusionSolar live polling disabled in legacy dashboard; moved to Crea-Accent Studio (https://app.crea-accent.app).
 	}, [stationCode]);
 
 	// Keyboard shortcuts (Ctrl+C, Ctrl+V, Delete)
@@ -282,61 +275,19 @@ export default function Solar({ client }: Props) {
 	}, [customMode, selectedPanels, customPanels, clipboardPanels]);
 
 	async function fetchFusionData() {
-		setLoadingFusion(true);
-		setFusionError(null);
-		try {
-			const res = await fetch('/api/projects/fusionsolar', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ stationCode }),
-			});
-			const data = await res.json();
-			if (data.success) {
-				// The API now returns the first object directly rather than an array
-				setFusionData(Array.isArray(data.data) ? data.data[0] : data.data);
-			} else {
-				setFusionError(JSON.stringify(data, null, 2));
-			}
-		} catch (e: any) {
-			console.error(e);
-			setFusionError(JSON.stringify({ error: e.message || String(e) }, null, 2));
-		} finally {
-			setLoadingFusion(false);
-		}
+		setLoadingFusion(false);
+		setFusionData(null);
+		setFusionError('FusionSolar is verplaatst naar Crea-Accent Studio (https://app.crea-accent.app).');
 	}
 
 	async function fetchPlants() {
-		setLoadingPlants(true);
+		setLoadingPlants(false);
+		setPlants([]);
 		setPlantsError(null);
-		try {
-			const res = await fetch('/api/projects/fusionsolar', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ action: 'list' }),
-			});
-			const data = await res.json();
-			if (data.success && data.data) {
-				setPlants(
-					data.data.map((p: any) => ({
-						value: p.stationCode,
-						label: p.stationName || p.plantName || p.stationCode || 'Unnamed Station',
-					}))
-				);
-			} else {
-				setPlantsError(data);
-			}
-		} catch (e) {
-			console.error(e);
-			setPlantsError(e);
-		} finally {
-			setLoadingPlants(false);
-		}
 	}
 
 	useEffect(() => {
-		if (fusionExpanded && plants.length === 0) {
-			fetchPlants();
-		}
+		// Disabled: plant list fetching moved to Crea-Accent Studio.
 	}, [fusionExpanded]);
 
 	async function analyzeRoof() {
@@ -821,98 +772,18 @@ export default function Solar({ client }: Props) {
 						</APIProvider>
 
 						{stationCode && (
-							<div className="mt-6 rounded-2xl p-6 bg-(--foreground) shadow-sm">
-								<div className="flex items-center gap-2 mb-6 text-(--text-muted)">
+							<div className="mt-6 rounded-2xl p-6 bg-(--foreground) shadow-sm space-y-2">
+								<div className="flex items-center gap-2 text-(--text-muted)">
 									<Activity size={18} />
-									<span className="font-medium">Live System Yield (FusionSolar)</span>
-
-									<AnimatePresence>
-										{loadingFusion && (
-											<motion.div
-												initial={{ opacity: 0, scale: 0.8 }}
-												animate={{ opacity: 1, scale: 1 }}
-												exit={{ opacity: 0, scale: 0.8 }}
-												className="ml-auto text-(--text-muted)"
-											>
-												<Loader2 size={16} className="animate-spin" />
-											</motion.div>
-										)}
-									</AnimatePresence>
+									<span className="font-medium">Live System Yield (FusionSolar) — verplaatst</span>
 								</div>
-								{!fusionData && loadingFusion ? (
-									<div className="flex items-center gap-2 text-sm text-(--text-muted)">
-										<Loader2 size={14} className="animate-spin" />
-										Fetching live data from Huawei FusionSolar...
-									</div>
-								) : fusionData ? (
-									<>
-										<div className="grid grid-cols-2 md:grid-cols-4 gap-6 gap-y-8">
-											<div>
-												<div className="text-3xl font-bold text-green-500">{Number(fusionData.dataItemMap?.active_power || 0).toLocaleString()}</div>
-												<div className="text-sm text-(--text-muted) mt-1">Current (kW)</div>
-											</div>
-											<div>
-												<div className="text-3xl font-bold">{Number(fusionData.dataItemMap?.day_power || 0).toLocaleString()}</div>
-												<div className="text-sm text-(--text-muted) mt-1">Today (kWh)</div>
-											</div>
-											<div>
-												<div className="text-3xl font-bold">{Number(fusionData.dataItemMap?.month_power || 0).toLocaleString()}</div>
-												<div className="text-sm text-(--text-muted) mt-1">This Month (kWh)</div>
-											</div>
-											<div>
-												<div className="text-3xl font-bold">{Number(fusionData.dataItemMap?.total_power || 0).toLocaleString()}</div>
-												<div className="text-sm text-(--text-muted) mt-1">Lifetime (kWh)</div>
-											</div>
-											<div>
-												<div className="text-3xl font-bold">€{Number(fusionData.dataItemMap?.day_income || 0).toLocaleString()}</div>
-												<div className="text-sm text-(--text-muted) mt-1">Revenue Today</div>
-											</div>
-											<div>
-												<div className="text-3xl font-bold">€{Number(fusionData.dataItemMap?.total_income || 0).toLocaleString()}</div>
-												<div className="text-sm text-(--text-muted) mt-1">Total Revenue</div>
-											</div>
-											<div>
-												<div
-													className={`text-3xl font-bold ${Number(fusionData.dataItemMap?.real_health_state || 0) === 3 ? 'text-green-500' : Number(fusionData.dataItemMap?.real_health_state || 0) === 2 ? 'text-red-500' : Number(fusionData.dataItemMap?.real_health_state || 0) === 1 ? 'text-orange-500' : 'text-(--text-muted)'}`}
-												>
-													{Number(fusionData.dataItemMap?.real_health_state || 0) === 3
-														? 'Healthy'
-														: Number(fusionData.dataItemMap?.real_health_state || 0) === 2
-															? 'Faulty'
-															: Number(fusionData.dataItemMap?.real_health_state || 0) === 1
-																? 'Disconnected'
-																: 'Unknown'}
-												</div>
-												<div className="text-sm text-(--text-muted) mt-1">System Status</div>
-											</div>
-										</div>
-
-										{isUserDebug && (
-											<div className="mt-8 p-4 bg-black/5 rounded-lg border border-(--border)/20 text-xs font-mono text-(--text-muted) overflow-x-auto">
-												<div className="font-bold mb-3 text-orange-500">DEBUG - Huawei Raw dataItemMap Keys:</div>
-												<div className="grid grid-cols-2 gap-2">
-													{Object.keys(fusionData.dataItemMap || {}).map((key) => (
-														<div key={key} className="flex gap-2">
-															<span className="font-semibold text-(--foreground)">{key}:</span>
-															<span>{fusionData.dataItemMap[key]}</span>
-														</div>
-													))}
-												</div>
-											</div>
-										)}
-									</>
-								) : (
-									<div className="text-sm text-red-500/80">
-										{isUserDebug && fusionError ? (
-											<div className="font-mono bg-red-500/10 p-3 rounded-lg border border-red-500/20 text-xs">
-												<strong className="block mb-2">RAW JSON API RESPONSE:</strong>
-												<pre className="whitespace-pre-wrap">{fusionError}</pre>
-											</div>
-										) : (
-											"We couldn't reach the Huawei FusionSolar servers right now. They might be undergoing maintenance, or the connection timed out. Please try again later."
-										)}
-									</div>
-								)}
+								<p className="text-sm text-(--text-muted)">
+									De live FusionSolar- en Smappee-koppeling is in dit oude dashboard stopgezet en verhuisd naar{' '}
+									<a href="https://app.crea-accent.app" target="_blank" rel="noopener noreferrer" className="underline font-medium text-(--accent)">
+										Crea-Accent Studio
+									</a>{' '}
+									(energie-icoon in de bovenste menubalk). Gekoppelde code: <span className="font-mono">{stationCode}</span>.
+								</p>
 							</div>
 						)}
 					</div>
@@ -1108,88 +979,18 @@ export default function Solar({ client }: Props) {
 							<AnimatePresence initial={false}>
 								{fusionExpanded && (
 									<motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-										<div className="p-6 pt-0 space-y-4">
-											<div>
-												<label className="text-xs text-(--text-muted) block mb-1">Select Plant</label>
-												<div className="flex gap-2 items-center">
-													<div className="flex-1">
-														<Selector
-															loading={loadingPlants}
-															disabled={loadingPlants}
-															options={plants}
-															value={stationCode}
-															onChange={setStationCode}
-															placeholder="Select a FusionSolar Plant"
-														/>
-													</div>
-													<Button
-														onClick={() => {
-															saveCustomizations();
-															setFusionExpanded(true);
-														}}
-														disabled={!stationCode}
-														loading={calculating}
-													>
-														Link
-													</Button>
-												</div>
-												{plantsError && isUserDebug && (
-													<div className="mt-2 text-xs text-red-500 bg-red-500/10 p-2 rounded whitespace-pre-wrap font-mono">{JSON.stringify(plantsError, null, 2)}</div>
-												)}
-												{isUserDebug && (
-													<div className="mt-3 flex flex-col gap-1">
-														<label className="text-xs text-(--text-muted) font-mono">DEBUG: Override Station Code</label>
-														<input
-															type="text"
-															value={stationCode}
-															onChange={(e) => setStationCode(e.target.value)}
-															placeholder="e.g. NE=..."
-															className="bg-(--background) border border-(--border)/50 rounded-lg px-3 py-2 text-sm font-mono focus:outline-none focus:border-(--accent)"
-														/>
-													</div>
-												)}
-											</div>
-
-											{stationCode && !fusionData && loadingFusion && (
-												<div className="flex items-center gap-2 text-sm text-(--text-muted) py-4">
-													<Loader2 size={14} className="animate-spin" />
-													Fetching live data...
-												</div>
-											)}
-
-											{stationCode && fusionData && (
-												<div className="grid grid-cols-2 gap-4 mt-4 pt-4 border-t border-(--border)/20">
-													<div>
-														<div className="text-xs text-(--text-muted)">Current Power</div>
-														<div className="text-lg font-semibold text-green-500">{Number(fusionData.dataItemMap?.active_power || 0).toLocaleString()} kW</div>
-													</div>
-													<div>
-														<div className="text-xs text-(--text-muted)">Daily Yield</div>
-														<div className="text-lg font-semibold">{Number(fusionData.dataItemMap?.day_power || 0).toLocaleString()} kWh</div>
-													</div>
-													<div>
-														<div className="text-xs text-(--text-muted)">Monthly Yield</div>
-														<div className="text-lg font-semibold">{Number(fusionData.dataItemMap?.month_power || 0).toLocaleString()} kWh</div>
-													</div>
-													<div>
-														<div className="text-xs text-(--text-muted)">Lifetime Yield</div>
-														<div className="text-lg font-semibold">{Number(fusionData.dataItemMap?.total_power || 0).toLocaleString()} kWh</div>
-													</div>
-													<div>
-														<div className="text-xs text-(--text-muted)">System Status</div>
-														<div
-															className={`text-lg font-semibold ${Number(fusionData.dataItemMap?.real_health_state || 0) === 3 ? 'text-green-500' : Number(fusionData.dataItemMap?.real_health_state || 0) === 2 ? 'text-red-500' : Number(fusionData.dataItemMap?.real_health_state || 0) === 1 ? 'text-orange-500' : 'text-(--text-muted)'}`}
-														>
-															{Number(fusionData.dataItemMap?.real_health_state || 0) === 3
-																? 'Healthy'
-																: Number(fusionData.dataItemMap?.real_health_state || 0) === 2
-																	? 'Faulty'
-																	: Number(fusionData.dataItemMap?.real_health_state || 0) === 1
-																		? 'Disconnected'
-																		: 'Unknown'}
-														</div>
-													</div>
-												</div>
+										<div className="p-6 pt-0 space-y-3">
+											<p className="text-sm text-(--text-muted) leading-relaxed">
+												De FusionSolar- en Smappee-koppeling is gestopt in dit oude dashboard en verplaatst naar{' '}
+												<a href="https://app.crea-accent.app" target="_blank" rel="noopener noreferrer" className="underline font-medium text-(--accent)">
+													Crea-Accent Studio
+												</a>
+												. Open daar het energie-icoon in de bovenste menubalk voor live data, daggrafieken en maandoverzichten.
+											</p>
+											{stationCode && (
+												<p className="text-xs text-(--text-muted)">
+													Bestaande koppeling: <span className="font-mono">{stationCode}</span>
+												</p>
 											)}
 										</div>
 									</motion.div>
